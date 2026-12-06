@@ -36,3 +36,13 @@ def test_manual_run_does_not_wait(monkeypatch, tmp_path):
     calls = _setup(monkeypatch, tmp_path, failures=1)
     assert cli.main(["--no-window", "--no-schedule"]) == 1
     assert calls["sleeps"] == []
+
+
+def test_video_day_keeps_current_wallpaper(monkeypatch, tmp_path):
+    # Video thumbnails are low-res first frames and look bad stretched to a screen.
+    used = []
+    monkeypatch.setattr(cli, "download", lambda url, day, d: used.append(url))
+    monkeypatch.setattr(cli.wallpaper, "set_wallpaper", lambda image: used.append(image))
+    apod = {"date": "2026-12-06", "media_type": "video", "url": "v.mp4", "thumbnail_url": "thumb.jpg"}
+    cli.apply_wallpaper(apod, tmp_path, cli.logging.getLogger("t"))
+    assert used == []

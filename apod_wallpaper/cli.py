@@ -86,12 +86,12 @@ def download(url: str, day: str, d: Path) -> Path:
 
 
 def apply_wallpaper(apod: dict, d: Path, log: logging.Logger) -> None:
-    """Video days use the video's thumbnail when there is one."""
-    if apod.get("media_type") == "image":
-        candidates = [apod.get("hdurl"), apod.get("url")]
-    else:
-        candidates = [apod.get("thumbnail_url")]
-    for url in filter(None, dict.fromkeys(candidates)):
+    """Video days keep the current wallpaper: thumbnails are low-res first frames
+    that look washed out stretched to a screen."""
+    if apod.get("media_type") != "image":
+        log.info("%s day: keeping the current wallpaper", apod.get("media_type"))
+        return
+    for url in filter(None, dict.fromkeys([apod.get("hdurl"), apod.get("url")])):
         try:
             image = download(url, apod.get("date") or "today", d)
             method = wallpaper.set_wallpaper(image)
@@ -99,7 +99,7 @@ def apply_wallpaper(apod: dict, d: Path, log: logging.Logger) -> None:
             return
         except Exception as e:  # noqa: BLE001 - try the next candidate
             log.warning("Could not use %s: %s", url, e)
-    log.warning("Wallpaper unchanged (%s day, no usable image)", apod.get("media_type"))
+    log.warning("Wallpaper unchanged: no usable image")
 
 
 def main(argv: list[str] | None = None) -> int:

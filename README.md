@@ -49,7 +49,7 @@ Settings, log and the last 7 pictures live in:
 ## How it works
 
 - **Picture source:** in late 2026 APOD moved to science.nasa.gov, and `api.nasa.gov/planetary/apod` started returning the NASA logo for every date. The app reads science.nasa.gov's public WordPress REST API instead (no key). `api.nasa.gov` is only a fallback, with `DEMO_KEY`, or your own key from [api.nasa.gov](https://api.nasa.gov/) set as `nasa_api_key` or the `NASA_API_KEY` environment variable.
-- **Video days:** the video's thumbnail becomes the wallpaper, and the window has a *Watch video* button.
+- **Video days:** the wallpaper stays as it is (video thumbnails are too low-res to look good), and the window has a *Watch video* button.
 - **Schedule:** no admin rights needed. If the computer was off or asleep at the scheduled time, the run happens at the next chance (login or wake). It runs at most once per new picture.
   - Windows: Task Scheduler task "NASA APOD Wallpaper".
   - macOS: LaunchAgent `~/Library/LaunchAgents/io.github.rafabez.nasa-apod-wallpaper.plist`.
