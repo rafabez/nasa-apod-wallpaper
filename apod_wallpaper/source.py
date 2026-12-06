@@ -49,16 +49,24 @@ def _original_asset(url: str) -> str:
                        "assets.science.nasa.gov/content/dam/")
 
 
+TITLE_RE = re.compile(r"^APOD:\s*(\d{4})\s+([A-Za-z]+)\s+(\d{1,2})\s*[–—:-]\s*")
+
+
 def parse_post(post: dict) -> dict | None:
     """Map one image-article post to the api.nasa.gov shape; None if not a usable APOD."""
-    apod_date = date_from_slug(post.get("slug", ""))
+    # "APOD: 2026 October 10 – Lunar Farside" (separator may also be ":") -> "Lunar Farside".
+    # The date in the title wins over the slug: reposts keep the old post's slug
+    # (2026-12-05 was published as apod-2011-october-8-...).
+    raw_title = html.unescape((post.get("title") or {}).get("rendered") or "")
+    m = TITLE_RE.match(raw_title)
+    title_date = None
+    if m and m.group(2).lower() in MONTHS:
+        title_date = f"{m.group(1)}-{MONTHS.index(m.group(2).lower()) + 1:02d}-{int(m.group(3)):02d}"
+    apod_date = title_date or date_from_slug(post.get("slug", ""))
     if not apod_date:
         return None
+    title = raw_title[m.end():].strip() if m else raw_title.strip()
     body = (post.get("content") or {}).get("rendered") or ""
-
-    # "APOD: 2026 October 10 – Lunar Farside" -> "Lunar Farside"
-    raw_title = html.unescape((post.get("title") or {}).get("rendered") or "")
-    title = re.sub(r"^APOD:\s*\d{4}\s+\w+\s+\d{1,2}\s*[–—-]\s*", "", raw_title).strip()
 
     explanation = ""
     start = body.find("media-detail-hero__description")

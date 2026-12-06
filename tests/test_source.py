@@ -15,10 +15,18 @@ HERO_VIDEO = """
 """
 
 
+def _title_for(slug):
+    # Real titles carry the APOD date; mirror the slug's date so fixtures stay consistent.
+    parts = slug.split("-")
+    if parts[0] == "apod" and len(parts) > 3:
+        return f"APOD: {parts[1]} {parts[2].capitalize()} {parts[3]} &#8211; Galaxies &amp; Friends"
+    return "Something else"
+
+
 def post(slug, body, featured="https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/a.jpg"):
     return {
         "slug": slug,
-        "title": {"rendered": "APOD: 2026 November 24 &#8211; Galaxies &amp; Friends"},
+        "title": {"rendered": _title_for(slug)},
         "content": {"rendered": body},
         "featured_image": {"file": featured} if featured else None,
     }
@@ -68,3 +76,20 @@ def test_fetch_from_site_picks_latest(monkeypatch):
     monkeypatch.setattr(source, "_get", lambda url, **params: Resp())
     assert source.fetch_from_site()["date"] == "2026-11-24"
     assert source.fetch_from_site("2026-11-23")["date"] == "2026-11-23"
+
+
+def test_reposted_old_slug_uses_title_date():
+    # 2026-12-05 was a repost published under a 2011 slug; the title has the real date.
+    p = post("apod-2011-october-8-messengers-first-day-2", HERO_IMAGE)
+    p["title"]["rendered"] = "APOD: 2026 December 5 &#8211; MESSENGER&#8217;s First Day"
+    a = source.parse_post(p)
+    assert a["date"] == "2026-12-05"
+    assert a["title"] == "MESSENGER’s First Day"
+
+
+def test_title_with_colon_separator():
+    p = post("apod-2026-december-6-parker", HERO_VIDEO)
+    p["title"]["rendered"] = "APOD: 2026 December 6: Parker: Sounds of the Solar Wind"
+    a = source.parse_post(p)
+    assert a["date"] == "2026-12-06"
+    assert a["title"] == "Parker: Sounds of the Solar Wind"

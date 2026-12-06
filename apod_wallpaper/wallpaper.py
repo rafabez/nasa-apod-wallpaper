@@ -35,11 +35,33 @@ def _windows(image: Path) -> str:
     return "windows"
 
 
+_MAC_SET = """
+ObjC.import("AppKit");
+var url = $.NSURL.fileURLWithPath(%s);
+var ws = $.NSWorkspace.sharedWorkspace;
+$.NSScreen.screens.js.forEach(function (s) {
+  ws.setDesktopImageURLForScreenOptionsError(url, s, $({}), null);
+});
+JSON.stringify($.NSScreen.screens.js.map(function (s) {
+  return ObjC.unwrap(ws.desktopImageURLForScreen(s).path);
+}));
+"""
+
+
 def _macos(image: Path) -> str:
-    # Needs a one-time "control System Events" permission prompt.
-    script = ('tell application "System Events" to tell every desktop to set picture to '
-              f"POSIX file {json.dumps(str(image))}")
-    _run(["osascript", "-e", script])
+    # NSWorkspace through JavaScript for Automation. The old System Events AppleScript
+    # ("tell every desktop to set picture") exits 0 but leaves the wallpaper unchanged
+    # on current macOS, and needs an Automation permission; this needs neither.
+    r = subprocess.run(["osascript", "-l", "JavaScript", "-e", _MAC_SET % json.dumps(str(image))],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise WallpaperError(f"osascript failed: {(r.stderr or r.stdout).strip()}")
+    try:
+        current = json.loads(r.stdout.strip() or "[]")
+    except ValueError:
+        current = []
+    if not current or any(Path(p).resolve() != image for p in current):
+        raise WallpaperError(f"macOS kept another wallpaper: {current}")
     return "macos"
 
 
