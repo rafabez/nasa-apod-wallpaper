@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -52,17 +53,23 @@ def _macos(image: Path) -> str:
     # NSWorkspace through JavaScript for Automation. The old System Events AppleScript
     # ("tell every desktop to set picture") exits 0 but leaves the wallpaper unchanged
     # on current macOS, and needs an Automation permission; this needs neither.
-    r = subprocess.run(["osascript", "-l", "JavaScript", "-e", _MAC_SET % json.dumps(str(image))],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        raise WallpaperError(f"osascript failed: {(r.stderr or r.stdout).strip()}")
-    try:
-        current = json.loads(r.stdout.strip() or "[]")
-    except ValueError:
-        current = []
-    if not current or any(Path(p).resolve() != image for p in current):
-        raise WallpaperError(f"macOS kept another wallpaper: {current}")
-    return "macos"
+    # The first change after login sometimes doesn't stick (seen once on a fresh
+    # GitHub macOS runner), so verify and try again.
+    current: list = []
+    for attempt in range(3):
+        if attempt:
+            time.sleep(3)
+        r = subprocess.run(["osascript", "-l", "JavaScript", "-e", _MAC_SET % json.dumps(str(image))],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            raise WallpaperError(f"osascript failed: {(r.stderr or r.stdout).strip()}")
+        try:
+            current = json.loads(r.stdout.strip() or "[]")
+        except ValueError:
+            current = []
+        if current and all(Path(p).resolve() == image for p in current):
+            return "macos"
+    raise WallpaperError(f"macOS kept another wallpaper: {current}")
 
 
 def _run(cmd: list[str]) -> None:

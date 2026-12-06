@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import sys
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from . import __version__, schedule, source, wallpaper, window
 
 APP = "nasa-apod-wallpaper"
 KEEP_IMAGES = 7
+RETRY_WAITS = [120, 600, 1800]  # seconds between fetch attempts in scheduled runs
 DEFAULTS = {"time": "09:00", "show_window": True, "nasa_api_key": ""}
 
 
@@ -143,11 +145,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     api_key = os.environ.get("NASA_API_KEY") or cfg.get("nasa_api_key") or "DEMO_KEY"
-    try:
-        apod = source.fetch_apod(api_key, args.date, log)
-    except Exception as e:  # noqa: BLE001
-        log.error("Could not fetch the APOD: %s", e)
-        return 1
+    # Scheduled runs often start right after login/wake, before the network is up,
+    # and the sources sometimes time out: retry for ~40 min instead of losing the day.
+    waits = RETRY_WAITS if args.scheduled else []
+    for attempt in range(len(waits) + 1):
+        try:
+            apod = source.fetch_apod(api_key, args.date, log)
+            break
+        except Exception as e:  # noqa: BLE001
+            if attempt == len(waits):
+                log.error("Could not fetch the APOD: %s", e)
+                return 1
+            log.warning("Could not fetch the APOD (%s); retrying in %d min", e, waits[attempt] // 60)
+            time.sleep(waits[attempt])
     log.info("APOD %s: %s (%s)", apod.get("date"), apod.get("title"), apod.get("media_type"))
 
     stamp = d / "last_applied"
