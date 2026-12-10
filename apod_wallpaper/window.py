@@ -99,6 +99,7 @@ def _show_gtk(apod, footer, log):
     try:
         import gi
         gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
         from gi.repository import Gdk, Gtk
     except Exception as e:  # noqa: BLE001
         if log:

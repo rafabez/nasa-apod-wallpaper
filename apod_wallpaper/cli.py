@@ -11,8 +11,10 @@ import argparse
 import json
 import logging
 import os
+import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -23,6 +25,9 @@ from . import __version__, schedule, source, wallpaper, window
 APP = "nasa-apod-wallpaper"
 KEEP_IMAGES = 7
 RETRY_WAITS = [120, 600, 1800]  # seconds between fetch attempts in scheduled runs
+# Some days science.nasa.gov publishes hours late. A scheduled run that finds only an
+# already-applied APOD checks again every LATE_WAIT seconds, LATE_TRIES times (8 h).
+LATE_WAIT, LATE_TRIES = 1800, 16
 DEFAULTS = {"time": "09:00", "show_window": True, "nasa_api_key": ""}
 
 
@@ -102,6 +107,36 @@ def apply_wallpaper(apod: dict, d: Path, log: logging.Logger) -> None:
     log.warning("Wallpaper unchanged: no usable image")
 
 
+def expected_date() -> str:
+    """Date of the newest APOD that should exist by now (APOD days follow US Eastern time)."""
+    return (datetime.now(timezone.utc) - timedelta(hours=5)).date().isoformat()
+
+
+def show_window_detached(apod: dict, footer: str, d: Path, log: logging.Logger) -> None:
+    """Show the window from a separate process, so the scheduled run can end now.
+
+    While the scheduled run stays alive, the scheduler skips the next day's run
+    (systemd, launchd), so a window left open overnight used to cost a day.
+    """
+    path = d / "window.json"
+    path.write_text(json.dumps({"apod": apod, "footer": footer}), encoding="utf-8")
+    cmd = schedule.command()[:-1] + ["--window-file", str(path)]
+    kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": open(d / "window.err", "w"),
+                "close_fds": True}
+    try:
+        if sys.platform == "win32":
+            flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            try:
+                subprocess.Popen(cmd, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kw)
+            except OSError:
+                subprocess.Popen(cmd, creationflags=flags, **kw)
+        else:
+            subprocess.Popen(cmd, start_new_session=True, **kw)
+    except Exception as e:  # noqa: BLE001 - show it here rather than not at all
+        log.warning("Could not start the window process (%s); showing it here", e)
+        window.show(apod, footer, log)
+
+
 def main(argv: list[str] | None = None) -> int:
     # Windowed binaries (Windows/macOS) start with no stdout/stderr; argparse and print need one.
     if sys.stdout is None:
@@ -117,11 +152,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-schedule", action="store_true", help="don't install the daily run")
     p.add_argument("--quiet", action="store_true", help="no dialogs for --install/--uninstall (for scripts)")
     p.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--window-file", help=argparse.SUPPRESS)
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args(argv)
 
     d = data_dir()
     log = setup_logging(d)
+    if args.window_file:
+        data = json.loads(Path(args.window_file).read_text(encoding="utf-8"))
+        window.show(data["apod"], data.get("footer", ""), log)
+        return 0
     cfg_path = d / "config.json"
     cfg = load_config(cfg_path)
     if args.time:
@@ -163,8 +203,23 @@ def main(argv: list[str] | None = None) -> int:
     stamp = d / "last_applied"
     last = stamp.read_text().strip() if stamp.exists() else ""
     if args.scheduled and apod.get("date") == last:
-        log.info("APOD %s already applied today; nothing to do", last)
-        return 0
+        if args.date or last >= expected_date():
+            log.info("APOD %s already applied today; nothing to do", last)
+            return 0
+        log.info("Today's APOD is not out yet; checking every %d min", LATE_WAIT // 60)
+        for _ in range(LATE_TRIES):
+            time.sleep(LATE_WAIT)
+            try:
+                apod = source.fetch_apod(api_key, None, log)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Could not fetch the APOD: %s", e)
+                continue
+            if apod.get("date") != last:
+                log.info("APOD %s: %s (%s)", apod.get("date"), apod.get("title"), apod.get("media_type"))
+                break
+        else:
+            log.info("No new APOD after %d h; keeping %s", LATE_WAIT * LATE_TRIES // 3600, last)
+            return 0
 
     apply_wallpaper(apod, d, log)
     if apod.get("date") and not args.date:
@@ -179,5 +234,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.no_window and cfg.get("show_window", True):
         footer = f"Updates daily at {cfg['time']}" if schedule.is_installed() else ""
-        window.show(apod, footer, log)
+        if args.scheduled:
+            show_window_detached(apod, footer, d, log)
+        else:
+            window.show(apod, footer, log)
     return 0

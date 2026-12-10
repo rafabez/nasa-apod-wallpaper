@@ -114,6 +114,7 @@ def _mac_install(h: int, m: int) -> str:
             "ProgramArguments": command(),
             "StartCalendarInterval": {"Hour": h, "Minute": m},
             "RunAtLoad": True,  # catch up at login; skipped if today's APOD is already set
+            "AbandonProcessGroup": True,  # keep the info window open after the run ends
         }, f)
     domain = f"gui/{os.getuid()}"
     if _run(["launchctl", "bootstrap", domain, str(plist)], check=False).returncode != 0:
@@ -152,6 +153,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# The info window runs in its own process; let it outlive the run.
+KillMode=process
 # Wait up to ~60s for the network after login/resume.
 ExecStartPre=/bin/sh -c 'for i in $(seq 30); do getent hosts science.nasa.gov >/dev/null && exit 0; sleep 2; done; exit 0'
 ExecStart={" ".join(_systemd_quote(a) for a in command())}
